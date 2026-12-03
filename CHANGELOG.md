@@ -2,6 +2,10 @@
 
 Přehled změn, které uživatelé v aplikaci uvidí. Nejnovější nahoře; číslo v závorce odkazuje na issue na GitHubu.
 
+## 3. 12. 2026
+
+- V přehledu přítomnosti je u zaměstnance na pohybu mimo pracoviště (např. u lékaře) vidět název tohoto pohybu místo „Přítomen“. (#127)
+
 ## 25. 11. 2026
 
 - Dole na každé stránce je vidět verze aplikace, kliknutím zobrazíte přehled změn. (#124)
