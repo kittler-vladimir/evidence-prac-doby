@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -12,7 +12,7 @@ from accounts.models import Employee, Funkce, Oddeleni, Odbor, Sekce, TypUvazku
 from leaves.models import TypStavu, ZadostOStav
 from timetracking.models import Pohyb, TypPohybu, WorkSession, WorkdaySummary
 from reports.detail import dny_zamestnance
-from reports.services import NEPRITOMEN, PRITOMEN, stav_zamestnance
+from reports.services import NEPRITOMEN, PRITOMEN, stav_zamestnance, stavy_zamestnancu
 
 User = get_user_model()
 
@@ -125,6 +125,121 @@ class PrehledPritomnostiTestCase(TestCase):
         self.assertEqual(stav.kod, "SJ")
         self.assertEqual(stav.popisek, "Sjezd")
         self.assertEqual(stav.barva, "#123456")
+
+    # --- Stav z probíhajícího pohybu (#127) ---
+
+    def _otevri_blok(self, zamestnanec, den=None):
+        zacatek = timezone.now().replace(hour=8, minute=0, second=0, microsecond=0)
+        if den is not None:
+            zacatek = zacatek.replace(year=den.year, month=den.month, day=den.day)
+        return WorkSession.objects.create(employee=zamestnanec, zacatek=zacatek)
+
+    def _zacni_pohyb(self, session, typ, konec=None):
+        return Pohyb.objects.create(
+            work_session=session, typ=typ,
+            zacatek=session.zacatek.replace(hour=9), konec=konec,
+        )
+
+    def _typ_pohybu(self, nazev="Lékař", zkratka="LEK", na_pracovisti=False, **kwargs):
+        return TypPohybu.objects.create(
+            nazev=nazev, zkratka=zkratka, zobrazuje_se_na_pracovisti=na_pracovisti, **kwargs
+        )
+
+    def test_otevreny_pohyb_typu_mimo_pracoviste_ukaze_nazev_typu_pohybu(self):
+        typ = self._typ_pohybu()
+        self._zacni_pohyb(self._otevri_blok(self.zam_b), typ)
+
+        stav = stav_zamestnance(self.zam_b, timezone.localdate())
+
+        self.assertEqual(stav.popisek, "Lékař")
+        self.assertEqual(stav.kod, f"POHYB:{typ.pk}")
+        self.assertNotIn(stav.kod, (PRITOMEN, NEPRITOMEN))
+        self.assertIn("bg-warning", stav.badge_trida)
+
+    def test_otevreny_pohyb_typu_na_pracovisti_zustava_pritomen(self):
+        typ = self._typ_pohybu(nazev="Přestávka", zkratka="PRE", na_pracovisti=True)
+        self._zacni_pohyb(self._otevri_blok(self.zam_b), typ)
+
+        self.assertEqual(stav_zamestnance(self.zam_b, timezone.localdate()).kod, PRITOMEN)
+
+    def test_ukonceny_pohyb_vraci_stav_pritomen(self):
+        typ = self._typ_pohybu()
+        session = self._otevri_blok(self.zam_b)
+        self._zacni_pohyb(session, typ, konec=session.zacatek.replace(hour=10))
+
+        self.assertEqual(stav_zamestnance(self.zam_b, timezone.localdate()).kod, PRITOMEN)
+
+    def test_stav_z_pohybu_se_neuplatni_pro_jiny_nez_dnesni_den(self):
+        typ = self._typ_pohybu()
+        vcera = timezone.localdate() - timedelta(days=1)
+        self._zacni_pohyb(self._otevri_blok(self.zam_b, den=vcera), typ)
+
+        self.assertEqual(stav_zamestnance(self.zam_b, vcera).kod, PRITOMEN)
+
+    def test_home_office_ma_prednost_pred_stavem_z_pohybu(self):
+        dnes = timezone.localdate()
+        ZadostOStav.objects.create(
+            employee=self.zam_b, typ=self.typ_home_office,
+            datum_od=dnes, datum_do=dnes, stav=ZadostOStav.Stav.SCHVALENO,
+        )
+        self._zacni_pohyb(self._otevri_blok(self.zam_b), self._typ_pohybu())
+
+        self.assertEqual(stav_zamestnance(self.zam_b, dnes).kod, self.typ_home_office.zkratka)
+
+    def test_stav_z_pohybu_se_nesrazi_se_zkratkou_typu_stavu(self):
+        """Typ pohybu a typ stavu se stejnou zkratkou jsou dva různé stavy."""
+        typ = self._typ_pohybu(nazev="Doktor", zkratka="DOV")
+        self._zacni_pohyb(self._otevri_blok(self.zam_b), typ)
+
+        self.assertNotEqual(stav_zamestnance(self.zam_b, timezone.localdate()).kod, "DOV")
+
+    def test_neaktivni_typ_pohybu_se_zobrazi_stejne(self):
+        typ = self._typ_pohybu(aktivni=False)
+        self._zacni_pohyb(self._otevri_blok(self.zam_b), typ)
+
+        self.assertEqual(stav_zamestnance(self.zam_b, timezone.localdate()).popisek, "Lékař")
+
+    def test_pocet_dotazu_nezavisi_na_poctu_zamestnancu(self):
+        typ = self._typ_pohybu()
+        dnes = timezone.localdate()
+
+        def pocet_dotazu(zamestnanci):
+            with CaptureQueriesContext(connection) as ctx:
+                stavy_zamestnancu(zamestnanci, dnes)
+            return len(ctx)
+
+        self._zacni_pohyb(self._otevri_blok(self.zam_b), typ)
+        pro_jednoho = pocet_dotazu([self.zam_b])
+
+        dalsi = [
+            self._vytvor_zamestnance(f"x{i}@example.com", "X", f"Zam{i}", self.oddeleni_a, f"9{i}")
+            for i in range(5)
+        ]
+        for zam in dalsi:
+            self._zacni_pohyb(self._otevri_blok(zam), typ)
+
+        self.assertEqual(pocet_dotazu([self.zam_b, *dalsi]), pro_jednoho)
+
+    def test_prehled_ukaze_stav_z_pohybu_v_radku_i_v_legende(self):
+        self._zacni_pohyb(self._otevri_blok(self.zam_b), self._typ_pohybu())
+        self._otevri_blok(self.zam_a)
+        self._prihlas(self.zam_b, "b@example.com")
+
+        response = self.client.get(reverse("reports:prehled_pritomnosti"))
+
+        self.assertEqual(response.status_code, 200)
+        pocty = {p["stav"].popisek: p["pocet"] for p in response.context["pocty"]}
+        self.assertEqual(pocty, {"Přítomen": 1, "Lékař": 1})
+        self.assertContains(response, "Lékař: 1")
+
+    def test_vyhledavani_ukaze_stav_z_pohybu(self):
+        self._zacni_pohyb(self._otevri_blok(self.zam_b), self._typ_pohybu())
+        self._prihlas(self.zam_a, "a@example.com")
+
+        response = self.client.get(reverse("reports:vyhledat_zamestnance"), {"q": "Bily"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([v["stav"].popisek for v in response.context["vysledky"]], ["Lékař"])
 
     @staticmethod
     def _videni_zamestnanci(response):

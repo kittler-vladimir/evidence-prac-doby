@@ -172,11 +172,13 @@ class TypPohybu(models.Model):
         _("zobrazuje se na pracovišti"),
         default=False,
         help_text=_(
-            "Zatím jen evidence — denní přehled přítomnosti tento příznak "
-            "nečte, takže na nic nemá vliv. Zamýšlený význam: zapnuto = "
-            "zaměstnanec je po dobu pohybu nadále veden jako na pracovišti "
-            "(např. přestávka v areálu), vypnuto (výchozí) = pohyb znamená "
-            "nepřítomnost na pracovišti (např. lékař, soukromá záležitost)."
+            "Zapnuto = zaměstnanec je po dobu pohybu nadále veden jako na "
+            "pracovišti (např. přestávka v areálu), v denním přehledu "
+            "přítomnosti zůstává \"Přítomen\". Vypnuto (výchozí) = pohyb "
+            "znamená nepřítomnost na pracovišti (např. lékař, soukromá "
+            "záležitost): po dobu probíhajícího pohybu se v přehledu "
+            "přítomnosti místo \"Přítomen\" zobrazí název tohoto typu pohybu. "
+            "Týká se jen dnešního dne a neovlivňuje výpočet odpracované doby."
         ),
     )
     ukoncit_na_konec_bloku = models.BooleanField(
