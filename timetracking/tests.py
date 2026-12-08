@@ -1845,7 +1845,8 @@ def vytvor_nepritomnosti_rijna_2026(employee):
     from leaves.models import TypStavu, ZadostOStav
 
     dovolena = TypStavu.objects.create(
-        nazev="Dovolená", zkratka="DOV", je_dovolena=True, odecita_ze_zustatku=True,
+        nazev="Dovolená", zkratka="DOV", odecita_ze_zustatku=True,
+        kategorie_pro_prehled=TypStavu.KategoriePrehled.DOVOLENA,
         umoznuje_zadani_po_hodinach=True, barva="#2E8B57",
     )
     nemoc = TypStavu.objects.create(

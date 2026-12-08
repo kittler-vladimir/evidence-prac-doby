@@ -46,23 +46,6 @@ class TypStavu(models.Model):
             "(např. dovolená, indispoziční volno). Např. nemoc se neodečítá."
         ),
     )
-    je_indispozicni_volno = models.BooleanField(
-        _("je indispoziční volno"),
-        default=False,
-        help_text=_(
-            "Nárok se pro tento typ automaticky dosazuje z globálního "
-            "nastavení (NarokIndispozicnihoVolna), ne ručně na zaměstnance."
-        ),
-    )
-    je_dovolena = models.BooleanField(
-        _("je dovolená"),
-        default=False,
-        help_text=_(
-            "Nárok se pro tento typ každý rok automaticky aktualizuje "
-            "(zbytek z minulého roku + roční nárok z NarokDovolene) "
-            "příkazem obnov_rocni_naroky."
-        ),
-    )
     vyzaduje_schvaleni = models.BooleanField(
         _("vyžaduje schválení"),
         default=True,
@@ -106,9 +89,14 @@ class TypStavu(models.Model):
         choices=KategoriePrehled.choices,
         default=KategoriePrehled.JINA,
         help_text=_(
-            "Volitelné hrubé třídění pro administraci. Zobrazení a priorita "
-            "v denním přehledu přítomnosti na tomto poli nezávisí — vychází "
-            "přímo z názvu/barvy tohoto typu a z pole „je přítomnost“."
+            "Hrubé třídění pro administraci. Zobrazení a priorita v denním "
+            "přehledu přítomnosti na tomto poli nezávisí — vychází přímo z "
+            "názvu/barvy tohoto typu a z pole „je přítomnost“. Kategorie "
+            "„Dovolená“ a „Indispoziční volno“ ale určují i chování typu: "
+            "nárok se pro něj automaticky dosazuje z globálního nastavení "
+            "(NarokDovolene / NarokIndispozicnihoVolna), ne ručně na "
+            "zaměstnance, a nárok na dovolenou se každý rok obnovuje "
+            "příkazem obnov_rocni_naroky (zbytek z minulého roku + roční nárok)."
         ),
     )
     barva = models.CharField(
@@ -124,37 +112,19 @@ class TypStavu(models.Model):
     def __str__(self):
         return f"{self.zkratka} – {self.nazev}"
 
+    @property
+    def je_indispozicni_volno(self) -> bool:
+        """Typ je indispoziční volno — odvozeno z kategorie (#129). Nárok se pro
+        něj dosazuje z globálního nastavení (NarokIndispozicnihoVolna)."""
+        return self.kategorie_pro_prehled == self.KategoriePrehled.INDISPOZICNI_VOLNO
+
+    @property
+    def je_dovolena(self) -> bool:
+        """Typ je dovolená — odvozeno z kategorie (#129). Nárok se pro něj dosazuje
+        z NarokDovolene a každý rok se obnovuje příkazem obnov_rocni_naroky."""
+        return self.kategorie_pro_prehled == self.KategoriePrehled.DOVOLENA
+
     def clean(self):
-        je_iv_kategorie = self.kategorie_pro_prehled == self.KategoriePrehled.INDISPOZICNI_VOLNO
-        if self.je_indispozicni_volno and not je_iv_kategorie:
-            raise ValidationError(
-                _(
-                    "Typ označený jako indispoziční volno musí mít kategorii pro "
-                    "přehled nastavenou na „Indispoziční volno“."
-                )
-            )
-        if je_iv_kategorie and not self.je_indispozicni_volno:
-            raise ValidationError(
-                _(
-                    "Kategorii pro přehled „Indispoziční volno“ smí mít jen typ "
-                    "označený jako indispoziční volno."
-                )
-            )
-        je_dovolena_kategorie = self.kategorie_pro_prehled == self.KategoriePrehled.DOVOLENA
-        if self.je_dovolena and not je_dovolena_kategorie:
-            raise ValidationError(
-                _(
-                    "Typ označený jako dovolená musí mít kategorii pro přehled "
-                    "nastavenou na „Dovolená“."
-                )
-            )
-        if je_dovolena_kategorie and not self.je_dovolena:
-            raise ValidationError(
-                _(
-                    "Kategorii pro přehled „Dovolená“ smí mít jen typ označený "
-                    "jako dovolená."
-                )
-            )
         if self.odecita_ze_zustatku and not self.vyzaduje_schvaleni:
             raise ValidationError(
                 _(
