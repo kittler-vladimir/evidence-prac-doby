@@ -59,7 +59,7 @@ class IndispozicniVolnoTestCase(TestCase):
 
         self.typ_iv = TypStavu.objects.create(
             nazev="Indispoziční volno", zkratka="IV",
-            odecita_ze_zustatku=True, je_indispozicni_volno=True,
+            odecita_ze_zustatku=True,
             kategorie_pro_prehled=TypStavu.KategoriePrehled.INDISPOZICNI_VOLNO,
         )
         NarokIndispozicnihoVolna.objects.create(hodin=Decimal("40.00"), platne_od=date(2026, 1, 1))
@@ -153,23 +153,28 @@ class IndispozicniVolnoTestCase(TestCase):
         self.assertEqual(iv_zustatek.narok_hodin, Decimal("40.00"))
         self.assertIsNone(iv_zustatek.pk)
 
-    def test_kategorie_pro_prehled_musi_odpovidat_je_indispozicni_volno(self):
-        """Typ s je_indispozicni_volno=True musí mít kategorii INDISPOZICNI_VOLNO a naopak."""
-        nesouhlasny = TypStavu(
-            nazev="Nesouhlasny typ", zkratka="NS",
-            je_indispozicni_volno=True,
-            kategorie_pro_prehled=TypStavu.KategoriePrehled.JINA,
-        )
-        with self.assertRaises(ValidationError):
-            nesouhlasny.full_clean()
+    def test_je_indispozicni_volno_a_je_dovolena_vychazeji_z_kategorie(self):
+        """Chování typu určuje jen kategorie pro přehled (#129) — žádné další pole."""
+        K = TypStavu.KategoriePrehled
+        iv = TypStavu(nazev="IV", zkratka="IV9", kategorie_pro_prehled=K.INDISPOZICNI_VOLNO)
+        dov = TypStavu(nazev="Dov", zkratka="DV9", kategorie_pro_prehled=K.DOVOLENA)
+        jina = TypStavu(nazev="Jina", zkratka="JN9", kategorie_pro_prehled=K.JINA)
 
-        opacne_nesouhlasny = TypStavu(
-            nazev="Opacne nesouhlasny", zkratka="ON",
-            je_indispozicni_volno=False,
+        self.assertTrue(iv.je_indispozicni_volno)
+        self.assertFalse(iv.je_dovolena)
+        self.assertTrue(dov.je_dovolena)
+        self.assertFalse(dov.je_indispozicni_volno)
+        self.assertFalse(jina.je_dovolena or jina.je_indispozicni_volno)
+
+    def test_typ_s_kategorii_indispozicni_volno_dostane_globalni_narok(self):
+        iv = TypStavu(
+            nazev="IV", zkratka="IV9",
             kategorie_pro_prehled=TypStavu.KategoriePrehled.INDISPOZICNI_VOLNO,
         )
-        with self.assertRaises(ValidationError):
-            opacne_nesouhlasny.full_clean()
+        self.assertEqual(
+            iv.vychozi_narok(date(2026, 3, 1)),
+            NarokIndispozicnihoVolna.aktivni_hodnota(date(2026, 3, 1)),
+        )
 
 
 class SamoZaznamTestCase(TestCase):
@@ -273,12 +278,12 @@ class ObnovRocniNarokyTests(TestCase):
 
         self.typ_iv = TypStavu.objects.create(
             nazev="Indispoziční volno", zkratka="IV",
-            odecita_ze_zustatku=True, je_indispozicni_volno=True,
+            odecita_ze_zustatku=True,
             kategorie_pro_prehled=TypStavu.KategoriePrehled.INDISPOZICNI_VOLNO,
         )
         self.typ_dov = TypStavu.objects.create(
             nazev="Dovolená", zkratka="DOV",
-            odecita_ze_zustatku=True, je_dovolena=True,
+            odecita_ze_zustatku=True,
             kategorie_pro_prehled=TypStavu.KategoriePrehled.DOVOLENA,
         )
 
@@ -330,12 +335,12 @@ class ZustatkyNovehoZamestnanceTests(TestCase):
         )
         self.typ_iv = TypStavu.objects.create(
             nazev="Indispoziční volno", zkratka="IV",
-            odecita_ze_zustatku=True, je_indispozicni_volno=True,
+            odecita_ze_zustatku=True,
             kategorie_pro_prehled=TypStavu.KategoriePrehled.INDISPOZICNI_VOLNO,
         )
         self.typ_dov = TypStavu.objects.create(
             nazev="Dovolená", zkratka="DOV",
-            odecita_ze_zustatku=True, je_dovolena=True,
+            odecita_ze_zustatku=True,
             kategorie_pro_prehled=TypStavu.KategoriePrehled.DOVOLENA,
         )
         self.typ_nemoc = TypStavu.objects.create(
@@ -563,7 +568,7 @@ class HodinovaDovolenaTests(TestCase):
         self.emp_pruzna = self._zamestnanec("pruzna@example.com", "1", self.pruzna, oddeleni)
         self.emp_pevna = self._zamestnanec("pevna@example.com", "2", self.pevna, oddeleni)
         self.dovolena = TypStavu.objects.create(
-            nazev="Dovolená", zkratka="DOV", je_dovolena=True,
+            nazev="Dovolená", zkratka="DOV",
             kategorie_pro_prehled=TypStavu.KategoriePrehled.DOVOLENA,
             umoznuje_zadani_po_hodinach=True,
         )
@@ -902,7 +907,7 @@ class OdkazKeSchvaleniTests(TestCase):
         self.assertNotIn(reverse("leaves:ke_schvaleni"), self._odkaz(self.radovy))
 
     def test_zamestnanec_s_cekajici_zadosti_ke_schvaleni_odkaz_vidi(self):
-        typ = TypStavu.objects.create(nazev="Dovolená", zkratka="DOV", je_dovolena=True,
+        typ = TypStavu.objects.create(nazev="Dovolená", zkratka="DOV",
                                       kategorie_pro_prehled=TypStavu.KategoriePrehled.DOVOLENA)
         ZadostOStav.objects.create(
             employee=self.vedouci_oddeleni, typ=typ, datum_od=date(2026, 10, 9),
@@ -932,7 +937,7 @@ class SamoschvaleniZadostiTests(TestCase):
         self.odbor.save()
 
         self.typ = TypStavu.objects.create(
-            nazev="Dovolená", zkratka="DOV", je_dovolena=True, odecita_ze_zustatku=True,
+            nazev="Dovolená", zkratka="DOV", odecita_ze_zustatku=True,
             kategorie_pro_prehled=TypStavu.KategoriePrehled.DOVOLENA,
         )
         NarokDovolene.objects.create(hodin=Decimal("160.00"), platne_od=date(2026, 1, 1))
@@ -1111,7 +1116,7 @@ class ZruseniNepritomnostiTests(TestCase):
         self.odbor.save()
 
         self.dovolena = TypStavu.objects.create(
-            nazev="Dovolená", zkratka="DOV", je_dovolena=True, odecita_ze_zustatku=True,
+            nazev="Dovolená", zkratka="DOV", odecita_ze_zustatku=True,
             kategorie_pro_prehled=TypStavu.KategoriePrehled.DOVOLENA,
             umoznuje_zadani_po_hodinach=True,
         )
@@ -1768,7 +1773,7 @@ class PrekryvZadostiTests(TestCase):
         self.jiny = self._zamestnanec("jiny@example.com", "3")
 
         self.dovolena = TypStavu.objects.create(
-            nazev="Dovolená", zkratka="DOV", je_dovolena=True, odecita_ze_zustatku=True,
+            nazev="Dovolená", zkratka="DOV", odecita_ze_zustatku=True,
             kategorie_pro_prehled=TypStavu.KategoriePrehled.DOVOLENA,
             umoznuje_zadani_po_hodinach=True,
         )

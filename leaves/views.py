@@ -1,7 +1,6 @@
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
 from django.core.exceptions import ValidationError
-from django.db import models
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponseForbidden
 from django.utils import timezone
@@ -31,8 +30,12 @@ def moje_zadosti(request):
     # typy stavu (např. indispoziční volno, dovolená), na které má zaměstnanec
     # nárok už teď, i když zatím nepodal žádnou žádost.
     existujici_typy = {z.typ_id for z in zustatky}
-    globalne_narokovane = TypStavu.objects.filter(aktivni=True).filter(
-        models.Q(je_indispozicni_volno=True) | models.Q(je_dovolena=True)
+    globalne_narokovane = TypStavu.objects.filter(
+        aktivni=True,
+        kategorie_pro_prehled__in=[
+            TypStavu.KategoriePrehled.INDISPOZICNI_VOLNO,
+            TypStavu.KategoriePrehled.DOVOLENA,
+        ],
     )
     for typ in globalne_narokovane:
         if typ.pk not in existujici_typy:

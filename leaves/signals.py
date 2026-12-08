@@ -44,7 +44,11 @@ def zaloz_zustatky_noveho_zamestnance(sender, instance, created, raw=False, **kw
     # Dovolená a indispoziční volno mají globální nárok vždy, i kdyby u nich admin
     # nezaškrtl odecita_ze_zustatku (stejný výběr jako „Moje žádosti“ v leaves.views).
     typy = TypStavu.objects.filter(aktivni=True).filter(
-        Q(odecita_ze_zustatku=True) | Q(je_dovolena=True) | Q(je_indispozicni_volno=True)
+        Q(odecita_ze_zustatku=True)
+        | Q(kategorie_pro_prehled__in=[
+            TypStavu.KategoriePrehled.DOVOLENA,
+            TypStavu.KategoriePrehled.INDISPOZICNI_VOLNO,
+        ])
     )
     dnes = timezone.localdate()
     for typ in typy:

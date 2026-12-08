@@ -15,7 +15,7 @@ from .models import (
 class TypStavuAdmin(admin.ModelAdmin):
     list_display = [
         "zkratka", "nazev", "je_pritomnost", "vyzaduje_schvaleni",
-        "odecita_ze_zustatku", "je_indispozicni_volno", "je_dovolena",
+        "odecita_ze_zustatku",
         "umoznuje_zadani_po_hodinach", "ma_prednost",
         "kategorie_pro_prehled", "aktivni",
     ]

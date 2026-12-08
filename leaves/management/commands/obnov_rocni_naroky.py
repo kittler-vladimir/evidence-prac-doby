@@ -69,8 +69,8 @@ class Command(BaseCommand):
                     narok_hodin = Decimal("0")
                     self.stdout.write(
                         self.style.WARNING(
-                            f"  ⚠ Typ {typ.zkratka} odečítá ze zůstatku, ale není "
-                            f"označen jako dovolená ani indispoziční volno — "
+                            f"  ⚠ Typ {typ.zkratka} odečítá ze zůstatku, ale jeho kategorie "
+                            f"není Dovolená ani Indispoziční volno — "
                             f"nárok založen jako 0h, zkontrolujte ručně."
                         )
                     )
