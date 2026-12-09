@@ -2,7 +2,7 @@
 
 ## Technologie
 - **Django 5.2 LTS** + PostgreSQL (lze spustit i proti SQLite pro lokální vývoj bez PostgreSQL serveru)
-- **Celery** + Redis (noční úlohy — označení zapomenutých odpíchnutí)
+- **Celery** + Redis (připravené pro noční úlohy; v produkci neběží — tam noční úlohy spouští cron, viz [Provoz](#provoz))
 - **Bootstrap 5** (server-rendered šablony)
 - **openpyxl** (export do Excelu) — `weasyprint` je v `requirements.txt`, ale zatím ho nepoužívá žádný kód (žádný PDF export zatím neexistuje)
 
@@ -49,8 +49,8 @@ python manage.py runserver
 
 Ve vývoji server běží na portu **8010** (viz `.claude/launch.json`), ne na výchozím 8000.
 
-Produkční server (http://app.dochazka.mv.cz:8010/) a nasazení nové verze skriptem
-`./deploy.sh` popisuje [DEPLOY.md](DEPLOY.md).
+Produkční server, nasazení nové verze a běžnou údržbu popisuje sekce
+[Provoz](#provoz) níže, podrobnosti serveru [DEPLOY.md](DEPLOY.md).
 
 ### Ruční spuštění pro testery v síti
 
@@ -71,7 +71,81 @@ Výchozí `runserver` poslouchá jen na `localhost`, takže se na něj z jiného
 
 Server běží jen, dokud je otevřený terminál a počítač nespí. Testeři pracují nad stejnou databází (`db.sqlite3`) jako vy a s `DEBUG=True` vidí při chybě detailní výpis — po testování server zastavte (Ctrl+C) a v `.env` vraťte `ALLOWED_HOSTS=localhost,127.0.0.1`.
 
-## Celery (noční úlohy)
+### Testy
+
+```bash
+python manage.py test        # celá sada (accounts, timetracking, leaves, reports)
+```
+
+GitHub Actions (`.github/workflows/tests.yml`) pouští stejnou sadu na Pythonu 3.10 i 3.13
+u každého PR a každého pushe do `main` (proti SQLite, bez tajných hodnot).
+
+## Provoz
+
+Produkce běží na http://app.dochazka.mv.cz:8010/ (Debian 13, nginx → gunicorn →
+PostgreSQL 18 na `db-main-ctx.mv.cz`). Podrobné rozložení serveru, první instalace,
+zálohy, obnova a rollback jsou v [DEPLOY.md](DEPLOY.md); tady je to, co je potřeba
+znát pro běžný provoz.
+
+### Nasazení nové verze
+
+`./deploy.sh` (Git Bash na vývojovém počítači) nasadí `origin/main`: odmítne
+neuložené změny i rozdíl mezi místním a vzdáleným `main`, před nasazením zazálohuje
+databázi (`pg_dump`), spustí migrace, `collectstatic`, `check --deploy` (4 varování
+k HTTPS jsou očekávaná — web zatím běží jen přes HTTP), přenačte gunicorn a ověří
+HTTP 200. `./deploy.sh --check` jen ukáže, co by se nasadilo, nic nemění.
+
+### Plánované úlohy na serveru (cron)
+
+Celery worker/beat na serveru neběží — noční úlohy spouští cron
+(`/etc/cron.d/evidence-prac-doby`, logy v `/var/log/evidence-prac-doby/`):
+
+| Kdy | Úloha |
+|-----|-------|
+| denně 2:00 | `close_open_sessions` — zapomenuté odchody a pohyby označí k opravě (viz níže) |
+| denně 2:30 | záloha databáze `pg_dump` do `/srv/evidence-prac-doby/backups/`, uchovává se 14 dní |
+| 1. ledna 3:00 | `obnov_rocni_naroky` — založí zůstatky dovolené a indispozičního volna na nový rok |
+
+`close_open_sessions` záznamy jen označí (`[AUTOMATICKY]`) k ruční opravě —
+zaměstnanec je opraví sám z hlavní stránky nebo Výkazu, vedoucí v přehledu Odbor.
+Jedinou výjimkou je pevná pracovní doba: zapomenutý pohyb typu se zaškrtnutým
+„Ukončit na konci pracovního bloku“ (výchozí služební cesta a lékař) ukončí na konci
+posledního časového bloku úvazku pro daný den v týdnu, a spolu s ním i pracovní blok.
+
+`obnov_rocni_naroky` je idempotentní (opakované spuštění nic nezdvojí). Bere rok
+z UTC času, proto nesmí běžet 1. ledna před 1:00 místního času.
+
+### Roční údržba (do konce prosince)
+
+- **Svátky na další rok** se negenerují automaticky. Bez nich se svátek počítá jako
+  pracovní den (žádosti o dovolenou by odečetly hodiny i za svátek). Na serveru:
+  ```bash
+  cd /srv/evidence-prac-doby/app && sudo -u evidence ../venv/bin/python manage.py generuj_svatky <rok>
+  ```
+- **Nároky** (`Nárok na dovolenou`, `Nárok na indispoziční volno` v adminu): pokud se
+  nárok od nového roku mění, přidat nový řádek s „platné od“ 1. 1. ještě před během
+  `obnov_rocni_naroky`. Už založené zůstatky se změnou nároku zpětně nepřepočítají.
+- **Po 1. lednu** zkontrolovat log `obnov_rocni_naroky.log` (varování ⚠ znamená typ,
+  u kterého nebylo jasné, jaký nárok založit).
+
+### E-maily
+
+Notifikace (nová žádost → schvalovateli, schválení/zamítnutí → žadateli, zrušení,
+zkrácení žádosti) se odesílají přes nastavení `EMAIL_*` v `.env`. V produkci je zatím
+nastavený `console` backend (testovací fáze) — e-maily se nikomu neposílají, jen se
+zapíší do logu gunicornu. Před ostrým provozem přepnout na SMTP (viz DEPLOY.md).
+Chyba odeslání nikdy nezablokuje uložení žádosti.
+
+### Verze a přehled změn
+
+Verze aplikace je v souboru `VERSION` (`MAJOR.MINOR.PATCH`), zobrazuje se v patičce
+každé stránky a odkazuje na přehled změn `/zmeny/`, který vykresluje `CHANGELOG.md`.
+Každá změna viditelná pro uživatele zvedne verzi ve stejném PR (nová funkce MINOR,
+oprava PATCH) a přidá řádek do `CHANGELOG.md` pod datum sloučení. Interní změny
+(refaktoring, testy, dokumentace) verzi nemění. Verze se nikdy needituje na serveru —
+přichází s kódem přes `deploy.sh`.
+
+## Celery (vývoj)
 
 ```bash
 # V samostatných terminálech
@@ -79,9 +153,12 @@ celery -A config worker -l info
 celery -A config beat -l info
 ```
 
-Celery Beat spouští pravidelně tyto příkazy:
-- `close_open_sessions` — každou noc ve **2:00 (Europe/Prague)** označí zapomenuté otevřené záznamy (`[AUTOMATICKY]`) k ruční opravě. Jedinou výjimkou je pevná pracovní doba: zapomenutý pohyb typu se zaškrtnutým „Ukončit na konci pracovního bloku“ (výchozí služební cesta a lékař) ukončí na konci časového bloku, který má typ úvazku daného zaměstnance zaškrtnutý pro ten den v týdnu (u dnešní pevné doby 16:15 po–čt, 15:00 pá) — a teprve spolu s tímto pohybem ukončí i pracovní blok. Zapomenutý odchod bez takového pohybu se dál jen označí. Naplánováno jako `PeriodicTask` (`timetracking.tasks.close_open_sessions`), zaregistrováno migrací `timetracking/migrations/0006_schedule_close_open_sessions.py` — funguje automaticky, jakmile běží worker i beat, není potřeba nic nastavovat ručně v adminu.
-- `obnov_rocni_naroky` — každý 1. leden převede zůstatky dovolené/indispozičního volna do nového roku.
+Jako Celery úloha je připravený jen `close_open_sessions` (`PeriodicTask`
+`timetracking.tasks.close_open_sessions`, každou noc ve 2:00 Europe/Prague,
+zaregistrovaný migrací `timetracking/migrations/0006_schedule_close_open_sessions.py`).
+Začne fungovat sám, jakmile poběží worker i beat. `obnov_rocni_naroky` Celery úlohu
+nemá — spouští se ručně nebo cronem. Kdyby se Celery někdy nasadilo vedle cronu,
+jeden z plánovačů vypněte (dvojí běh nic nezdvojí, ale je zbytečný).
 
 ### Ruční spuštění `close_open_sessions`
 
@@ -128,7 +205,17 @@ nastaven). Vypočítává `Employee.get_schvalovatel()`.
   šipkami nebo výběrem měsíce a roku lze přejít na dřívější měsíc (od prvních
   záznamů po aktuální měsíc, budoucí měsíce se nenabízejí).
 - `WorkdaySummary` je odvozený denní souhrn — nikdy se nezapisuje přímo,
-  přepočítá se signálem po každé změně `WorkSession`/`Pohyb`.
+  přepočítá se signálem po každé změně `WorkSession`/`Pohyb`. Změna časových bloků
+  úvazku nebo logiky výpočtu už uložené souhrny **nepřepočítá** — pro dotčené dny je
+  potřeba ručně zavolat `WorkdaySummary.prepocitej(zamestnanec, datum)`.
+- **Zapomenutý odchod nebo návrat z pohybu** (otevřený záznam z dřívějšího dne) se
+  ukáže jako upozornění „Opravit záznam“ na hlavní stránce a ve Výkazu; vedoucí ho
+  vidí v přehledu Odbor („Záznamy k opravě v týmu“) a může ho opravit za zaměstnance
+  ze svého rozsahu správy.
+- **Denní přehled přítomnosti** určuje stav zaměstnance v tomto pořadí: schválený
+  stav typu přítomnosti (např. home office) > dnes probíhající pohyb typu, který se
+  „nezobrazuje na pracovišti“ (zobrazí se název pohybu, např. „Lékař“) > Přítomen
+  (otevřený blok docházky) > schválená nepřítomnost > Nepřítomen.
 
 ## Stavy a dovolená
 
@@ -147,8 +234,18 @@ nastaven). Vypočítává `Employee.get_schvalovatel()`.
   U pružné doby jen v rámci jednoho dne, u pevné i přes více dnů jako souvislý
   interval podle pracovních bloků. Hodiny se odečtou ze zůstatku a schválená
   hodinová dovolená se započítá do denní normy ve Výkazu.
-- Roční nároky (`NarokDovolene`, `NarokIndispozicnihoVolna`) a zůstatky
-  (`ZustatekStavu`) se do nového roku převádí příkazem `obnov_rocni_naroky`.
+- Roční nároky (`NarokDovolene`, `NarokIndispozicnihoVolna`) jsou společné pro
+  všechny; zůstatky (`ZustatekStavu`) se do nového roku převádí příkazem
+  `obnov_rocni_naroky` (dovolená = nevyčerpaný zbytek + roční nárok, indispoziční
+  volno = jen nový nárok, zbytek propadá). Nový zaměstnanec dostane zůstatky na
+  aktuální rok hned při založení.
+- Žádosti o stav se **nesmí překrývat** (ani po hodinách). Výjimkou jsou typy
+  s „Má přednost“ (nemoc, OČR): jejich zápis automaticky zkrátí nebo zruší
+  překrývající se žádost jiného typu a zaměstnanci i schvalovateli přijde e-mail.
+- **Zrušení schválené nepřítomnosti** (i zpětně, celé nebo jen zbývajících dnů):
+  u typů se schvalováním jde jako žádost o zrušení ke schvalovateli, ostatní se
+  zruší hned; vyčerpané hodiny se vrátí do zůstatku. Při příchodu v den schválené
+  nepřítomnosti aplikace upozorní a nabídne její zrušení (příchod nikdy neblokuje).
 
 ## Klíčové byznys pravidla
 
@@ -167,6 +264,30 @@ nastaven). Vypočítává `Employee.get_schvalovatel()`.
   uživatele je odkaz i v horní liště (dropdown se jménem).
 - Vlastní web UI (namespace `accounts`, `timetracking`, `leaves`, `reports`,
   namontováno v `config/urls.py`) — zaměstnanci, docházka, žádosti, přehledy.
+
+### Nastavení, která mění chování aplikace
+
+- **Typy stavu** — „Kategorie pro přehled přítomnosti“ s hodnotou *Dovolená* nebo
+  *Indispoziční volno* určuje, že se nárok typu bere z globálního nastavení
+  a každý rok obnovuje (jiné místo pro to není). Dále „Vyžaduje schválení“
+  (schvalovací workflow vs. vlastní zápis), „Odečítá ze zůstatku“ (jen u typů se
+  schválením), „Je přítomnost“ (home office), „Umožňuje zadání po hodinách“
+  a „Má přednost“ (jen typy bez schválení — nemoc, OČR).
+- **Typy pohybu** — započítání do odpracované doby zvlášť pro pevnou a pružnou
+  pracovní dobu, „Zobrazuje se na pracovišti“ (nezaškrtnuto = v přehledu
+  přítomnosti se po dobu pohybu místo „Přítomen“ ukáže název pohybu) a „Ukončit na
+  konci pracovního bloku“ (noční automatické ukončení u pevné doby).
+- **Typy úvazku** — u pevné pracovní doby musí mít každý časový blok zaškrtnuté dny
+  v týdnu; blok bez zaškrtnutého dne se nezapočítá nikde (ani norma, ani práce).
+- **Funkce** — číselník rolí (vedoucí oddělení, ředitel odboru, sekretariát odboru,
+  ředitel sekce, zaměstnanec) s oprávněními ke správě zaměstnanců; nové role lze
+  přidat bez zásahu do kódu. Kódy pěti základních rolí nejdou přejmenovat ani
+  smazat. Vedoucího je potřeba nastavovat přes funkci zaměstnance — pole „vedoucí“
+  u Sekce/Odboru/Oddělení zapsané přímo v adminu funkci zaměstnanci nedoplní, takže
+  takový vedoucí nemá přístup ke správě svých lidí.
+- **Zástupce** si držitel vedoucí funkce vybírá sám (stránka „Můj zástupce“);
+  zástupce má stejná práva a v nepřítomnosti vedoucího přebírá schvalování nových
+  žádostí.
 
 ## TODO (rozšíření)
 
