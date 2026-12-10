@@ -296,3 +296,5 @@ nastaven). Vypočítává `Employee.get_schvalovatel()`.
 - [ ] 2FA pro přihlášení
 - [ ] API pro terminálové docházkové čtečky (DRF)
 - [ ] Upozornění/validace příchodu a odchodu proti časovým blokům úvazku — dnes bloky jen ovlivňují *výpočet* odpracované doby (ořezání u pevné pracovní doby, odečítání pohybů mimo jádro u pružné), příchod/odchod mimo blok systém nijak neomezí ani na něj neupozorní
+- [ ] Hlídač změny kategorie typu stavu — změna „Kategorie pro přehled přítomnosti“ z/na *Dovolená* nebo *Indispoziční volno* u typu, který už má zůstatky nebo žádosti, dnes tiše změní chování nároků (globální nárok, roční obnova, kontrola nároku u nových žádostí); admin by měl dostat varování nebo potvrzení
+- [ ] E-maily na produkci — přepnout `EMAIL_BACKEND` z `console` (e-maily jdou jen do logu gunicornu) na SMTP a nastavit skutečný `DEFAULT_FROM_EMAIL` před ostrým provozem (viz DEPLOY.md)
